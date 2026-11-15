@@ -10,7 +10,7 @@ groups:
       # from here would only duplicate those pages. CerberusLanScrapeDown
       # below watches the kaiser-only scrape path instead.
       - alert: PrometheusTargetDown
-        expr: up{stack!="cn-nvr"} == 0
+        expr: up{stack!="cn-nvr",job!="raidnas-snmp"} == 0
         for: 2m
         labels:
           severity: critical
@@ -29,6 +29,21 @@ groups:
         annotations:
           summary: "cerberus metrics path down: {{ $labels.job }}"
           description: "kaiser Prometheus has not been able to scrape job '{{ $labels.job }}' at {{ $labels.instance }} for 15 minutes. If cerberus is up (VPS NvrNodeDown quiet), the kaiser-only metrics path broke: UFW rule for 9100 from 10.1.1.140 (cn-nvr scripts/host-firewall.sh), traefik-lan running with the kaiser-metrics entrypoint (`ss -tlnp | grep 9100` on cerberus), ts-nvr still pinned at 172.30.5.10. From cerberus itself the endpoint answers 404 by design."
+
+      # raidnas (Synology DS418) SNMP. The appliance's snmpd starves during
+      # heavy NFS load — cn-opencloud's Sunday 06:00 restic run flapped the
+      # scrape for ~50 min on 2026-11-15 — so it is excluded from the 2-minute
+      # generic alarm above and watched here with a window that outlasts a
+      # backup. A dead NAS still pages within 5 min through BlackboxProbeFailed
+      # on https://raidnas.kaiser.lan.
+      - alert: RaidnasSnmpDown
+        expr: up{job="raidnas-snmp"} == 0
+        for: 20m
+        labels:
+          severity: warning
+        annotations:
+          summary: "raidnas SNMP unreachable for 20m"
+          description: "snmp-exporter on kaiser has not completed a walk of raidnas (10.120.26.20:161) for 20 minutes. Short gaps are expected while restic/offen jobs write to the NAS; a long one means DSM's SNMP service stopped or the NAS is down (DSM itself is probed by blackbox-https)."
 
       - alert: AlertmanagerDown
         # Alertmanager not reachable from Prometheus. Self-monitoring: if AM
@@ -415,11 +430,17 @@ groups:
       # traefik has stopped issuing new leaves for that target. Pair with
       # `probe_success > 0` so a probe outage (which sets cert_expiry to 0,
       # also "no changes") doesn't double-fire on top of BlackboxProbeFailed.
+      # The `< 36h remaining` guard is what makes the rule safe for targets
+      # whose series is younger than the 6d window (a new name, or a
+      # traefik-lan recreate that re-issues every leaf at once): with no
+      # history `changes()` is 0 and the rule used to fire on brand-new certs
+      # (devices.lab.gn.al and drive.kaiser.lan, 2026-11-14). A healthy 7d
+      # leaf is re-issued daily and never gets near 36h; a stalled one does.
       - alert: CertRenewalStalled
-        expr: changes(probe_ssl_earliest_cert_expiry{job=~"blackbox-https"}[6d]) == 0 and probe_ssl_earliest_cert_expiry > 0 and probe_success == 1
+        expr: changes(probe_ssl_earliest_cert_expiry{job=~"blackbox-https"}[6d]) == 0 and probe_ssl_earliest_cert_expiry > 0 and probe_success == 1 and (probe_ssl_earliest_cert_expiry - time()) < 36 * 3600
         for: 30m
         labels:
           severity: warning
         annotations:
           summary: "TLS cert renewal stalled: {{ $labels.instance }}"
-          description: "{{ $labels.instance }}'s leaf cert has not been re-issued in 6 days. step-ca renewal pipeline is likely broken; the 7d leaf will expire and start tripping CertExpired / BlackboxProbeFailed within ~24h."
+          description: "{{ $labels.instance }}'s leaf cert has not been re-issued in 6 days and has less than 36h left. step-ca renewal pipeline is likely broken; the 7d leaf will expire and start tripping CertExpired / BlackboxProbeFailed within ~36h."
