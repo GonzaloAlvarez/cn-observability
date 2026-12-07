@@ -79,7 +79,8 @@ groups:
   - name: host
     rules:
       - alert: HighCPU
-        expr: (1 - avg by (host)(rate(node_cpu_seconds_total{mode="idle"}[5m]))) * 100 > 90
+        # vulcan runs CI: short CPU saturation is normal there, see VulcanCpuSustained.
+        expr: (1 - avg by (host)(rate(node_cpu_seconds_total{mode="idle",host!="vulcan"}[5m]))) * 100 > 90
         for: 5m
         labels:
           severity: warning
@@ -114,8 +115,8 @@ groups:
           summary: "{{ $labels.host }} disk almost full"
           description: "{{ $labels.mountpoint }} on {{ $labels.host }} is {{ $value | printf \"%.1f\" }}% full — services may fail."
 
-      # SMART data via smartctl-exporter. kaiser has 1× WDC HDD (sda) + 1×
-      # Samsung NVMe (nvme0n1); both are sampled. smartctl_device_smart_status
+      # SMART data via smartctl-exporter, on kaiser (1× WDC HDD + 1× Samsung
+      # NVMe) and vulcan (NVMe, SATA SSD, two HDDs). smartctl_device_smart_status
       # is 1 when the drive reports PASSED, 0 on FAILED.
       - alert: SmartFailingDrive
         expr: smartctl_device_smart_status == 0
@@ -123,8 +124,72 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "SMART status FAILED: {{ $labels.device }} on kaiser"
+          summary: "SMART status FAILED: {{ $labels.device }} on {{ $labels.host }}"
           description: "{{ $labels.device }} ({{ $labels.model_name }}) is reporting SMART status FAILED — replace before it dies."
+
+  # vulcan.lan (cn-vulcan). The generic `host` group covers memory and the
+  # 31 GB root filesystem through host="vulcan". Here: the data volumes, the
+  # SSD mounts Docker depends on, sustained CPU, early drive-wear counters and
+  # the per-stack reconciler.
+  - name: vulcan
+    rules:
+      - alert: VulcanCpuSustained
+        expr: (1 - avg(rate(node_cpu_seconds_total{host="vulcan",mode="idle"}[5m]))) * 100 > 90
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "vulcan CPU has been saturated for 30 minutes"
+          description: "CPU usage on vulcan has stayed above 90% for 30 minutes (current: {{ $value | printf \"%.1f\" }}%). A CI job is probably stuck or the runner concurrency is too high."
+
+      - alert: VulcanVolumeFilling
+        expr: max by (mountpoint)((1 - node_filesystem_avail_bytes{host="vulcan",mountpoint=~"/home|/srv/docker|/srv/ci"} / node_filesystem_size_bytes{host="vulcan",mountpoint=~"/home|/srv/docker|/srv/ci"}) * 100) > 85
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "vulcan {{ $labels.mountpoint }} is filling up"
+          description: "{{ $labels.mountpoint }} on vulcan is {{ $value | printf \"%.1f\" }}% full. /home holds GitLab's data, /srv/docker the host's images, /srv/ci the CI daemon's store (cn-gitlab/scripts/ci-prune.sh; grow with lvextend -r)."
+
+      - alert: VulcanVolumeCritical
+        expr: max by (mountpoint)((1 - node_filesystem_avail_bytes{host="vulcan",mountpoint=~"/home|/srv/docker|/srv/ci"} / node_filesystem_size_bytes{host="vulcan",mountpoint=~"/home|/srv/docker|/srv/ci"}) * 100) > 95
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "vulcan {{ $labels.mountpoint }} is almost full"
+          description: "{{ $labels.mountpoint }} on vulcan is {{ $value | printf \"%.1f\" }}% full — GitLab or CI will start failing."
+
+      # Docker refuses to start without these mounts (cn-vulcan host-boot.sh),
+      # so a missing one means every stack on the host is down.
+      - alert: VulcanVolumeMissing
+        expr: (absent(node_filesystem_size_bytes{host="vulcan",mountpoint="/srv/docker"}) or absent(node_filesystem_size_bytes{host="vulcan",mountpoint="/srv/ci"})) and on() up{job="vulcan-node"} == 1
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "an SSD volume is not mounted on vulcan"
+          description: "/srv/docker or /srv/ci is not mounted on vulcan. Check the SATA SSD and VG ssd (sudo vgs; findmnt /srv/docker /srv/ci)."
+
+      # Raw counters that precede a drive failure. Any non-zero value is the
+      # reason to stop trusting that drive (both HDDs are about ten years old).
+      - alert: VulcanDriveSectorErrors
+        expr: smartctl_device_attribute{host="vulcan",attribute_value_type="raw",attribute_name=~"Reallocated_Sector_Ct|Current_Pending_Sector|Offline_Uncorrectable"} > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "vulcan {{ $labels.device }} reports {{ $labels.attribute_name }}"
+          description: "{{ $labels.device }} on vulcan reports {{ $value }} {{ $labels.attribute_name }}. Move anything that matters off that drive."
+
+      - alert: VulcanStackReconcileFailing
+        expr: resilience_reconcile_success{host="vulcan"} == 0
+        for: 20m
+        labels:
+          severity: warning
+        annotations:
+          summary: "the reconciler keeps failing for {{ $labels.stack }} on vulcan"
+          description: "amun-docker's reconcile job for {{ $labels.stack }} on vulcan has failed for 20 minutes (journalctl -t reconcile-stack; /etc/cron.d/{{ $labels.stack }}-reconcile)."
 
   # pki.lan host alerts — mirror the kaiser-host thresholds, scoped to the
   # pki-node instance (10.0.0.250:9100). Catches CPU/memory/disk-space issues
