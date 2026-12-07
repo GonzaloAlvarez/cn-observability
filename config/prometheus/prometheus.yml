@@ -331,13 +331,15 @@ scrape_configs:
   # cn-vulcan/grafana/build-dashboards.py. GitLab itself (cn-gitlab) has a
   # tailnet identity and reports to the VPS plane; only its LAN ingress is
   # probed from here (blackbox-https).
+  # No `stack` label on the node job: vulcan runs several stacks, and the
+  # textfile series (resilience_* from amun-docker) carry their own `stack`,
+  # which a target label would overwrite.
   - job_name: vulcan-node
     scrape_interval: 30s
     static_configs:
       - targets: ["10.0.0.231:9100"]
         labels:
           host: vulcan
-          stack: cn-vulcan
           app: node-exporter
 
   - job_name: vulcan-smart
