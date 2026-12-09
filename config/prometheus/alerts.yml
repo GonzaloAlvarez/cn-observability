@@ -191,6 +191,33 @@ groups:
           summary: "the reconciler keeps failing for {{ $labels.stack }} on vulcan"
           description: "amun-docker's reconcile job for {{ $labels.stack }} on vulcan has failed for 20 minutes (journalctl -t reconcile-stack; /etc/cron.d/{{ $labels.stack }}-reconcile)."
 
+  # neptune.lan — /home. Since 2026-12-08 Docker's and containerd's stores are
+  # bind mounts from /home/docker-store (cn-authentik/scripts/host-docker-store.sh),
+  # so images, every named volume (the Authentik, Outline, Immich and FxA
+  # databases) and container logs grow on /home, next to the stack checkouts and
+  # Immich's uploads. The generic DiskSpaceLow/Critical rules in the `host`
+  # group only watch "/". Three node-exporters on the host (9100, 9103, 9104)
+  # report the same filesystem, hence max by (...): one alert, not three.
+  - name: neptune
+    rules:
+      - alert: NeptuneHomeFilling
+        expr: max by (host, mountpoint)((1 - node_filesystem_avail_bytes{host="neptune",mountpoint="/home"} / node_filesystem_size_bytes{host="neptune",mountpoint="/home"}) * 100) > 85
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "neptune /home is filling up"
+          description: "/home on neptune is {{ $value | printf \"%.1f\" }}% full. It holds Docker's image and volume stores (/home/docker-store), the stack checkouts and Immich's uploads. Look first: sudo docker system df; sudo du -xsh /home/docker-store/* /home/gonzalo/*; unused images go with sudo docker image prune -a."
+
+      - alert: NeptuneHomeCritical
+        expr: max by (host, mountpoint)((1 - node_filesystem_avail_bytes{host="neptune",mountpoint="/home"} / node_filesystem_size_bytes{host="neptune",mountpoint="/home"}) * 100) > 95
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "neptune /home is almost full"
+          description: "/home on neptune is {{ $value | printf \"%.1f\" }}% full — the databases behind Authentik (SSO), Outline, Immich and Firefox Sync live there and will start failing, and a full disk leaves containers stuck in Created (cn-authentik first)."
+
   # pki.lan host alerts — mirror the kaiser-host thresholds, scoped to the
   # pki-node instance (10.0.0.250:9100). Catches CPU/memory/disk-space issues
   # on the Pi 5 running cn-pki before step-ca starts misbehaving.
