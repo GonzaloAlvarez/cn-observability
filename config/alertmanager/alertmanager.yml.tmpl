@@ -1,6 +1,9 @@
-# The route fans out to two receivers:
+# The route fans out to three receivers:
 #   - `null`         — always-present no-op, used when ALERT_EMAIL is unset.
 #   - `email`        — only takes effect if ${ALERT_EMAIL} is non-empty.
+#   - `keep`         — cn-alerts (Keep) webhook, rendered by setup.sh only when
+#                      KEEP_WEBHOOK_URL is set (small groups, 1h re-post; Keep
+#                      dedups by fingerprint, the relay is idempotent).
 # When ALERT_EMAIL is empty (the default), the `email` receiver's
 # `email_configs` list is empty, which Alertmanager allows.
 global:
@@ -23,9 +26,13 @@ route:
     # so the route fires if and only if ${ALERT_EMAIL} is non-empty.
     - receiver: email
       matchers: ['alertname=~".+"']
-      continue: false
+      # continue so the same alert also reaches Keep below (cn-alerts, phase 1:
+      # both paths in parallel; phase 1b makes `keep` the default receiver and
+      # keeps e-mail only for KeepWebhookFailing|KeepDown).
+      continue: true
       # If ALERT_EMAIL is empty this route is unreachable because the receiver
       # below has zero email_configs — Alertmanager will just no-op.
+${KEEP_ROUTE_BLOCK}
 
 receivers:
   - name: 'null'
@@ -33,3 +40,4 @@ receivers:
   - name: email
     email_configs:
 ${ALERT_EMAIL_BLOCK}
+${KEEP_RECEIVER_BLOCK}

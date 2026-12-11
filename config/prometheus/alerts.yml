@@ -549,3 +549,38 @@ groups:
         annotations:
           summary: "TLS cert renewal stalled: {{ $labels.instance }}"
           description: "{{ $labels.instance }}'s leaf cert has not been re-issued in 6 days and has less than 36h left. step-ca renewal pipeline is likely broken; the 7d leaf will expire and start tripping CertExpired / BlackboxProbeFailed within ~36h."
+
+  # ── cn-alerts (Keep console + triage agent on kaiser) ─────────────────────
+  # Every rule here carries agent: none — the agent never investigates its own
+  # plumbing. Watchdog is the plane heartbeat the relay watches; the other two
+  # are the dead-man's switch that keeps e-mailing when Keep is unreachable.
+  - name: cn-alerts
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: info
+          agent: none
+        annotations:
+          summary: "kaiser plane heartbeat (always firing)"
+          description: "Always-firing heartbeat from the kaiser Prometheus → Alertmanager → Keep path. The cn-alerts relay mails when it stops arriving for 15 minutes. Nothing to do when you see it in Keep."
+
+      - alert: KeepWebhookFailing
+        expr: increase(alertmanager_notifications_failed_total{integration="webhook"}[10m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+          agent: none
+        annotations:
+          summary: "kaiser Alertmanager cannot deliver to Keep"
+          description: "The kaiser Alertmanager's webhook to https://alerts.lab.gn.al/v2 has been failing for 10 minutes (alertmanager_notifications_failed_total{integration=\"webhook\"}). Alerts still reach e-mail. On kaiser: `docker compose -p cn-alerts ps`, `docker logs cn-alerts-keep-backend-1 --tail=50`, `docker logs cn-observability-alertmanager-1 --tail=20` (401 = key mismatch between kaiser.cn_observability_env KEEP_WEBHOOK_KEY and kaiser.cn_alerts_env KEEP_KEY_AM_KAISER; x509 = certs/root_ca.crt not mounted)."
+
+      - alert: KeepDown
+        expr: probe_success{job="blackbox-https", instance="https://alerts.lab.gn.al/v2/healthcheck"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          agent: none
+        annotations:
+          summary: "Keep (alerts.lab.gn.al) is down on the LAN side"
+          description: "The Keep backend health check behind kaiser's traefik-lan has failed for 5 minutes. The console and the triage agent are unavailable; e-mail from Alertmanager continues. On kaiser: `docker compose -p cn-alerts ps`, `docker logs cn-alerts-keep-backend-1 --tail=50`; a TRAEFIK DEFAULT CERT means the step-ca leaf for alerts.lab.gn.al failed (DNS on both sides)."

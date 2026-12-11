@@ -105,8 +105,33 @@ else
   export ALERT_EMAIL_BLOCK=""
 fi
 
+# cn-alerts (Keep) webhook — rendered only when KEEP_WEBHOOK_URL is set so a
+# .env without the keys keeps today's behaviour (e-mail only). Alertmanager
+# refuses an empty webhook URL, hence the whole route/receiver is conditional.
+if [ -n "${KEEP_WEBHOOK_URL:-}" ] && [ -n "${KEEP_WEBHOOK_KEY:-}" ]; then
+  export KEEP_ROUTE_BLOCK="    - receiver: keep
+      matchers: ['alertname=~\".+\"']
+      group_by: ['alertname', 'host']
+      group_wait: 15s
+      group_interval: 1m
+      repeat_interval: 1h"
+  export KEEP_RECEIVER_BLOCK="  - name: keep
+    webhook_configs:
+      - url: '${KEEP_WEBHOOK_URL}'
+        send_resolved: true
+        max_alerts: 0
+        http_config:
+          basic_auth:
+            username: api_key
+            password: '${KEEP_WEBHOOK_KEY}'
+          tls_config:
+            ca_file: /etc/alertmanager/root_ca.crt"
+else
+  export KEEP_ROUTE_BLOCK="" KEEP_RECEIVER_BLOCK=""
+fi
+
 if command -v envsubst >/dev/null; then
-  envsubst '${SMTP_HOST} ${SMTP_PORT} ${SMTP_FROM} ${SMTP_USERNAME} ${SMTP_PASSWORD} ${ALERT_EMAIL_BLOCK}' \
+  envsubst '${SMTP_HOST} ${SMTP_PORT} ${SMTP_FROM} ${SMTP_USERNAME} ${SMTP_PASSWORD} ${ALERT_EMAIL_BLOCK} ${KEEP_ROUTE_BLOCK} ${KEEP_RECEIVER_BLOCK}' \
     < config/alertmanager/alertmanager.yml.tmpl > config/alertmanager/alertmanager.yml
   echo "  → config/alertmanager/alertmanager.yml rendered"
 

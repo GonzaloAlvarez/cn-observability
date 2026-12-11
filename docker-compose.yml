@@ -32,6 +32,8 @@ services:
       - "--web.external-url=https://alertmanager.${LAN_DOMAIN}"
     volumes:
       - "./config/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro"
+      # step-ca root for the cn-alerts webhook (https://alerts.lab.gn.al/v2/…, a step-ca leaf)
+      - "./certs/root_ca.crt:/etc/alertmanager/root_ca.crt:ro"
       - "alertmanager_data:/alertmanager"
     restart: unless-stopped
 
