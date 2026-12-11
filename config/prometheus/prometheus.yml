@@ -185,6 +185,31 @@ scrape_configs:
       - target_label: __address__
         replacement: blackbox-exporter:9115
 
+  # cn-outline's device-session exchange endpoint for the moboutline app (an
+  # Outline plugin on neptune; LAN copy of the canonical name, step-ca leaf).
+  # The outline_exchange module POSTs without credentials and accepts only
+  # 401. Its own job so the generic BlackboxProbeFailed (critical) can leave it
+  # to OutlineExchangeEndpointDown (warning): a disabled plugin costs the app
+  # its silent sign-in, nothing else.
+  - job_name: blackbox-outline-exchange
+    metrics_path: /probe
+    params:
+      module: [outline_exchange]
+    scrape_interval: 60s
+    static_configs:
+      - targets:
+          - https://outline.lab.gn.al/api/moboutline.exchange
+        labels:
+          host: neptune
+          stack: cn-outline
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
   # LAN DNS (cn-dnsdhcpd Technitium on pki) — dns-prober probe of
   # 10.0.0.250:53 resolving router.lan, i.e. the full phase-1 chain
   # (Technitium `lan` forwarder -> pfSense). Page-worthy once clients cut

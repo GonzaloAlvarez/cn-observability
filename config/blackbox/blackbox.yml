@@ -53,3 +53,25 @@ modules:
       validate_answer_rrs:
         fail_if_none_matches_regexp:
           - "10\\.0\\.0\\.1"
+
+  # cn-outline's moboutline exchange endpoint (POST /api/moboutline.exchange,
+  # an Outline plugin that fails closed — see cn-outline README "Mobile app").
+  # An unauthenticated POST must answer 401: the route is mounted and guarded.
+  # 404 means the plugin did not register (typically after an Outline upgrade
+  # to a version it was not tested on); anything else means Outline or its
+  # ingress is down. Feeds OutlineExchangeEndpointDown.
+  outline_exchange:
+    prober: http
+    timeout: 8s
+    http:
+      preferred_ip_protocol: "ip4"
+      method: POST
+      headers:
+        Content-Type: application/json
+      body: "{}"
+      follow_redirects: false
+      valid_status_codes: [401]
+      fail_if_not_ssl: true
+      tls_config:
+        ca_file: /etc/blackbox_exporter/root_ca.crt
+        insecure_skip_verify: false

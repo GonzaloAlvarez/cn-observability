@@ -218,6 +218,18 @@ groups:
           summary: "neptune /home is almost full"
           description: "/home on neptune is {{ $value | printf \"%.1f\" }}% full — the databases behind Authentik (SSO), Outline, Immich and Firefox Sync live there and will start failing, and a full disk leaves containers stuck in Created (cn-authentik first)."
 
+      # moboutline's sign-in endpoint on Outline (cn-outline plugin). The probe
+      # POSTs without credentials and expects 401. $value is the HTTP status
+      # the endpoint answered with (0 = no answer).
+      - alert: OutlineExchangeEndpointDown
+        expr: probe_http_status_code{job="blackbox-outline-exchange"} != 401
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Outline's moboutline exchange endpoint is not answering 401"
+          description: "POST https://outline.lab.gn.al/api/moboutline.exchange answered HTTP {{ $value }} for 15 minutes. 404: the plugin did not register — ssh neptune.lan 'docker logs cn-outline-outline-1 2>&1 | grep moboutline:' shows the reason; after an Outline upgrade run cn-outline/plugins/moboutline/test/run.sh <version> and add the version to the plugin's TESTED table. 0 or 5xx: Outline or neptune's Traefik is down. Until it is back the Android app cannot sign itself in and falls back to the normal Authentik login; the wiki itself is unaffected."
+
   # pki.lan host alerts — mirror the kaiser-host thresholds, scoped to the
   # pki-node instance (10.0.0.250:9100). Catches CPU/memory/disk-space issues
   # on the Pi 5 running cn-pki before step-ca starts misbehaving.
@@ -496,8 +508,9 @@ groups:
           summary: "LAN DNS SERVFAIL spike on pki"
           description: "Technitium is returning >1 SERVFAIL/s over 10 minutes. Check upstream reachability (recursion) and the Query Logs app at https://dns.pki.lan."
 
+      # blackbox-outline-exchange has its own warning (OutlineExchangeEndpointDown).
       - alert: BlackboxProbeFailed
-        expr: probe_success == 0
+        expr: probe_success{job!="blackbox-outline-exchange"} == 0
         for: 5m
         labels:
           severity: critical
