@@ -2,8 +2,8 @@
 #   - `null`         — always-present no-op, used when ALERT_EMAIL is unset.
 #   - `email`        — only takes effect if ${ALERT_EMAIL} is non-empty.
 #   - `keep`         — cn-alerts (Keep) webhook, rendered by setup.sh only when
-#                      KEEP_WEBHOOK_URL is set (small groups, 1h re-post; Keep
-#                      dedups by fingerprint, the relay is idempotent).
+#                      KEEP_WEBHOOK_URL is set (small groups, 10m re-post so the
+#                      Watchdog heartbeat is fresh; Keep dedups by fingerprint).
 # When ALERT_EMAIL is empty (the default), the `email` receiver's
 # `email_configs` list is empty, which Alertmanager allows.
 global:
