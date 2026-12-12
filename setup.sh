@@ -126,12 +126,19 @@ if [ -n "${KEEP_WEBHOOK_URL:-}" ] && [ -n "${KEEP_WEBHOOK_KEY:-}" ]; then
             password: '${KEEP_WEBHOOK_KEY}'
           tls_config:
             ca_file: /etc/alertmanager/root_ca.crt"
+  export WATCHDOG_ROUTE_BLOCK="    - receiver: keep
+      matchers: ['alertname=\"Watchdog\"']
+      group_wait: 15s
+      group_interval: 1m
+      repeat_interval: 10m"
 else
   export KEEP_ROUTE_BLOCK="" KEEP_RECEIVER_BLOCK=""
+  export WATCHDOG_ROUTE_BLOCK="    - receiver: 'null'
+      matchers: ['alertname=\"Watchdog\"']"
 fi
 
 if command -v envsubst >/dev/null; then
-  envsubst '${SMTP_HOST} ${SMTP_PORT} ${SMTP_FROM} ${SMTP_USERNAME} ${SMTP_PASSWORD} ${ALERT_EMAIL_BLOCK} ${KEEP_ROUTE_BLOCK} ${KEEP_RECEIVER_BLOCK}' \
+  envsubst '${SMTP_HOST} ${SMTP_PORT} ${SMTP_FROM} ${SMTP_USERNAME} ${SMTP_PASSWORD} ${ALERT_EMAIL_BLOCK} ${KEEP_ROUTE_BLOCK} ${KEEP_RECEIVER_BLOCK} ${WATCHDOG_ROUTE_BLOCK}' \
     < config/alertmanager/alertmanager.yml.tmpl > config/alertmanager/alertmanager.yml
   echo "  → config/alertmanager/alertmanager.yml rendered"
 

@@ -21,6 +21,9 @@ route:
   group_interval: 5m
   repeat_interval: 4h
   routes:
+    # The Watchdog heartbeat exists only for Keep (cn-alerts): it goes to the
+    # keep receiver when that is configured, to null otherwise — never to e-mail.
+${WATCHDOG_ROUTE_BLOCK}
     # Only invoke the email receiver when the operator has actually set
     # ALERT_EMAIL. The matcher pins on a label every alert has (`alertname`),
     # so the route fires if and only if ${ALERT_EMAIL} is non-empty.
