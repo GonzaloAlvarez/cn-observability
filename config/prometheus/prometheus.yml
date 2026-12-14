@@ -103,6 +103,10 @@ scrape_configs:
           - https://llmrouter.lab.gn.al/health/liveliness
           # cn-alerts — Keep backend health (unauthenticated), LAN copy via traefik-lan /v2
           - https://alerts.lab.gn.al/v2/healthcheck
+          # cn-alerts — the console itself: the UI is another container and port
+          # (keep-frontend :3000), so the backend probe stays green when only
+          # the UI is down. /signin answers 200 without a session.
+          - https://alerts.lab.gn.al/signin
           # cn-devices — UpSnap health (unauthenticated), LAN copy served by traefik-lan
           - https://devices.lab.gn.al/api/health
           # cn-vulcan on vulcan.lan — Cockpit behind the host's traefik-lan (step-ca leaf)

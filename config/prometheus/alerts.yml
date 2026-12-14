@@ -127,6 +127,26 @@ groups:
           summary: "SMART status FAILED: {{ $labels.device }} on {{ $labels.host }}"
           description: "{{ $labels.device }} ({{ $labels.model_name }}) is reporting SMART status FAILED — replace before it dies."
 
+  # amun-docker's reconciler, every stack on every host this plane scrapes. A
+  # repair is normal after a reboot or a sidecar restart. Repairs that keep
+  # coming are not: a container that dies again each time, or one whose
+  # healthcheck can never pass, is force-recreated forever while each run
+  # reports success (cn-alerts' UI, 2026-12-11 to 12-14: 448 recreates, no
+  # alert, RestartCount 0 because a recreate is a new container). changes()
+  # counts the runs that repaired something, not the containers in one run; in
+  # 30 days of history, three power outages included, no healthy stack went
+  # above 2 in two hours.
+  - name: resilience
+    rules:
+      - alert: StackRepairLoop
+        expr: max by (host, stack) (changes(resilience_reconcile_repairs_total[2h])) >= 4
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "the reconciler keeps repairing {{ $labels.stack }} on {{ $labels.host }}"
+          description: "amun-docker's reconciler repaired {{ $labels.stack }} on {{ $labels.host }} in {{ $value }} separate runs within two hours: the same container keeps exiting, drifting from its sidecar or staying unhealthy, and each recreate is a short outage. On the host: `docker compose -p {{ $labels.stack }} ps -a` (look for a container that is always a few minutes old or `health: starting`), `journalctl -t reconcile-stack --since -2h | grep {{ $labels.stack }}`, then `docker inspect <container>` and read State.Health.Log. A healthcheck that probes an address the process does not listen on never passes."
+
   # vulcan.lan (cn-vulcan). The generic `host` group covers memory and the
   # 31 GB root filesystem through host="vulcan". Here: the data volumes, the
   # SSD mounts Docker depends on, sustained CPU, early drive-wear counters and
@@ -575,12 +595,16 @@ groups:
           summary: "kaiser Alertmanager cannot deliver to Keep"
           description: "The kaiser Alertmanager's webhook to https://alerts.lab.gn.al/v2 has been failing for 10 minutes (alertmanager_notifications_failed_total{integration=\"webhook\"}). Alerts still reach e-mail. On kaiser: `docker compose -p cn-alerts ps`, `docker logs cn-alerts-keep-backend-1 --tail=50`, `docker logs cn-observability-alertmanager-1 --tail=20` (401 = key mismatch between kaiser.cn_observability_env KEEP_WEBHOOK_KEY and kaiser.cn_alerts_env KEEP_KEY_AM_KAISER; x509 = certs/root_ca.crt not mounted)."
 
+      # Two probes, because Keep is two containers: /v2/healthcheck is the
+      # backend (intake, API, the agent's write-back), /signin is the UI (the
+      # console a person opens). Until 2026-12-14 only the backend was probed
+      # and the console was down on the tailnet for three days unnoticed.
       - alert: KeepDown
-        expr: probe_success{job="blackbox-https", instance="https://alerts.lab.gn.al/v2/healthcheck"} == 0
+        expr: probe_success{job="blackbox-https", instance=~"https://alerts\\.lab\\.gn\\.al/(v2/healthcheck|signin)"} == 0
         for: 5m
         labels:
           severity: critical
           agent: none
         annotations:
-          summary: "Keep (alerts.lab.gn.al) is down on the LAN side"
-          description: "The Keep backend health check behind kaiser's traefik-lan has failed for 5 minutes. The console and the triage agent are unavailable; e-mail from Alertmanager continues. On kaiser: `docker compose -p cn-alerts ps`, `docker logs cn-alerts-keep-backend-1 --tail=50`; a TRAEFIK DEFAULT CERT means the step-ca leaf for alerts.lab.gn.al failed (DNS on both sides)."
+          summary: "Keep is down on the LAN side: {{ $labels.instance }}"
+          description: "{{ $labels.instance }} behind kaiser's traefik-lan has failed for 5 minutes. `/v2/healthcheck` is the Keep backend: intake and the triage agent are unavailable, e-mail from Alertmanager continues (`docker logs cn-alerts-keep-backend-1 --tail=50`). `/signin` is the UI: alerts still arrive but nobody can open the console (`docker logs cn-alerts-keep-frontend-1 --tail=50`; it must listen on 0.0.0.0:3000 inside the ts-alerts netns). On kaiser: `docker compose -p cn-alerts ps`, `~/cn-alerts/scripts/smoke.sh health`; a TRAEFIK DEFAULT CERT means the step-ca leaf for alerts.lab.gn.al failed (DNS on both sides)."
